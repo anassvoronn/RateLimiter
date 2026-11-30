@@ -1,50 +1,63 @@
 package org.nastya;
 
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class TokenBucket {
     private final Clock clock;
     private final long capacity;
     private final long refillRate;
-    private final AtomicLong tokens;
-    private final AtomicLong refillTime;
+    private long tokens;
+    private long refillTime;
 
-    public TokenBucket( long capacity, long refillRate, Clock clock) {
+    private final ReentrantLock lock = new ReentrantLock();
+
+    public TokenBucket(long capacity, long refillRate, Clock clock) {
         this.clock = clock;
         this.capacity = capacity;
         this.refillRate = refillRate;
-        this.tokens = new AtomicLong(capacity);
-        this.refillTime = new AtomicLong(clock.nanoTime());
+        this.tokens = capacity;
+        this.refillTime = clock.nanoTime();
     }
 
-    public synchronized boolean tryConsume() {
-        refill();
-        if (tokens.get() > 0) {
-            tokens.compareAndSet(tokens.get(), tokens.get() - 1);
-            return true;
+    public boolean tryConsume() {
+        lock.lock();
+        try {
+            refill();
+            if (tokens > 0) {
+                tokens--;
+                return true;
+            }
+            return false;
+        } finally {
+            lock.unlock();
         }
-        return false;
+
     }
 
-    private synchronized void refill() {
+    private void refill() {
         long now = clock.nanoTime();
 
-        long elapsedTime = now - refillTime.get();
+        long elapsedTime = now - refillTime;
         long newTokens = elapsedTime / refillRate;
 
         if (newTokens > 0) {
-            long updatedRefillTime = refillTime.get() + newTokens * refillRate;
-
-            if (refillTime.compareAndSet(refillTime.get(), updatedRefillTime)) {
-                long currentTokens = tokens.get();
-                tokens.set(Math.min(capacity, currentTokens + newTokens));
+            if (tokens + newTokens >= capacity) {
+                tokens = capacity;
+            } else {
+                tokens += newTokens;
             }
+            refillTime += newTokens * refillRate;
         }
 
     }
 
-    public synchronized long getAvailableTokens() {
-        refill();
-        return tokens.get();
+    public long getAvailableTokens() {
+        lock.lock();
+        try {
+            refill();
+            return tokens;
+        } finally {
+            lock.unlock();
+        }
     }
 }
