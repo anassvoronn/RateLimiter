@@ -1,8 +1,10 @@
 package org.nastya;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -17,13 +19,90 @@ public class TokenBucketTest {
 
     private Clock clock;
     private AtomicLong currentTime;
+    private TokenBucket bucket;
+    private Map<String, TokenBucket.Bucket> map;
+
+    private static final long REFILL_RATE = TimeUnit.MICROSECONDS.toNanos(500);
 
     @BeforeEach
     void setUp() {
         clock = mock(Clock.class);
         currentTime = new AtomicLong(0);
+        map = new ConcurrentHashMap<>();
 
         when(clock.nanoTime()).thenAnswer(_ -> currentTime.get());
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (bucket != null) {
+            bucket.shutdown();
+        }
+    }
+
+    @Test
+    void shouldGenerateOneTokenIn500MicrosecondsAndShutdown() {
+        bucket = createBucket();
+
+        exhaustBucket(bucket, "user-1", 100_000);
+
+        advanceTime(500, TimeUnit.MICROSECONDS);
+
+        assertEquals(1, bucket.getAvailableTokens("user-1"));
+
+        verifyShutdown("user-1");
+    }
+
+    @Test
+    void shouldGenerateTwoTokensInOneMillisecondAndShutdown() {
+        bucket = createBucket();
+
+        exhaustBucket(bucket, "user-2", 100_000);
+
+        advanceTime(1, TimeUnit.MILLISECONDS);
+
+        assertEquals(2, bucket.getAvailableTokens("user-2"));
+
+        verifyShutdown("user-2");
+    }
+
+    @Test
+    void shouldGenerateTwoThousandTokensInOneSecondAndShutdown() {
+        bucket = createBucket();
+
+        exhaustBucket(bucket, "user-3", 100_000);
+
+        advanceTime(1, TimeUnit.SECONDS);
+
+        assertEquals(2_000, bucket.getAvailableTokens("user-3"));
+
+        verifyShutdown("user-3");
+    }
+
+    @Test
+    void shouldGenerateFourteenThousandTokensInSevenSecondsAndShutdown() {
+        bucket = createBucket();
+
+        exhaustBucket(bucket, "user-4", 100_000);
+
+        advanceTime(7, TimeUnit.SECONDS);
+
+        assertEquals(14_000, bucket.getAvailableTokens("user-4"));
+
+        verifyShutdown("user-4");
+    }
+
+    @Test
+    void shouldNotExceedCapacityAfterOneMinuteAndShutdown() {
+        bucket = createBucket();
+
+        exhaustBucket(bucket, "user-5", 100_000);
+
+        advanceTime(1, TimeUnit.MINUTES);
+
+        assertEquals(100_000, bucket.getAvailableTokens("user-5"));
+
+        verifyShutdown("user-5");
     }
 
     @Test
@@ -655,5 +734,26 @@ public class TokenBucketTest {
         for (int i = 0; i < capacity; i++) {
             assertTrue(bucket.tryConsume(key));
         }
+    }
+
+    private TokenBucket createBucket() {
+        return new TokenBucket(
+                100_000,
+                REFILL_RATE,
+                clock,
+                map
+        );
+    }
+
+    private void verifyShutdown(String key) {
+        bucket.shutdown();
+
+        assertFalse(bucket.tryConsume(key));
+        assertFalse(bucket.tryConsume("new-user"));
+
+        assertEquals(0, bucket.getAvailableTokens(key));
+        assertEquals(0, bucket.getAvailableTokens("new-user"));
+
+        assertEquals(1, map.size());
     }
 }
