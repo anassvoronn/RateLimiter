@@ -4,8 +4,8 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public class TokenBucket {
 
@@ -17,9 +17,7 @@ public class TokenBucket {
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
 
-    private boolean shutdown = false;
-
-    private final ReentrantReadWriteLock reentrantReadWriteLock = new ReentrantReadWriteLock();
+    private final AtomicBoolean shutdown = new AtomicBoolean(false);
 
     public TokenBucket(long capacity, long refillRate, Clock clock, Map<String, Bucket> map,
                        long cleanupInterval, TimeUnit cleanupIntervalTimeUnit,
@@ -42,32 +40,32 @@ public class TokenBucket {
     }
 
     public boolean tryConsume(String key) {
-        reentrantReadWriteLock.readLock().lock();
-        try {
-            if (shutdown) {
-                return false;
-            }
-
-            Bucket bucket = map.computeIfAbsent(key, _ -> new Bucket(capacity, clock.nanoTime()));
-
-            bucket.lock.lock();
-            try {
-                bucket.lastAccessTime = clock.nanoTime();
-
-                refill(bucket);
-
-                if (bucket.tokens > 0) {
-                    bucket.tokens--;
-                    return true;
-                }
-
-                return false;
-            } finally {
-                bucket.lock.unlock();
-            }
-        } finally {
-            reentrantReadWriteLock.readLock().unlock();
+        if (shutdown.get()) {
+            return false;
         }
+
+        Bucket bucket = map.compute(key, (k, b) -> {
+            if (b == null) {
+                return new Bucket(capacity, clock.nanoTime());
+            }
+
+            b.lastAccessTime = clock.nanoTime();
+            return b;
+        });
+
+        bucket.lock.lock();
+        try {
+            refill(bucket);
+
+            if (bucket.tokens > 0) {
+                bucket.tokens--;
+                return true;
+            }
+            return false;
+        } finally {
+            bucket.lock.unlock();
+        }
+
     }
 
     private void refill(Bucket bucket) {
@@ -87,43 +85,33 @@ public class TokenBucket {
     }
 
     public long getAvailableTokens(String key) {
-        reentrantReadWriteLock.readLock().lock();
+        if (shutdown.get()) {
+            return 0;
+        }
+
+        Bucket bucket = map.computeIfPresent(key, (k, b) -> {
+            b.lastAccessTime = clock.nanoTime();
+            return b;
+        });
+
+        if (bucket == null) {
+            return capacity;
+        }
+
+        bucket.lock.lock();
         try {
-            if (shutdown) {
-                return 0;
-            }
-
-            Bucket bucket = map.get(key);
-
-            if (bucket == null) {
-                return capacity;
-            }
-
-            bucket.lock.lock();
-            try {
-                bucket.lastAccessTime = clock.nanoTime();
-
-                refill(bucket);
-
-                return bucket.tokens;
-            } finally {
-                bucket.lock.unlock();
-            }
+            refill(bucket);
+            return bucket.tokens;
         } finally {
-            reentrantReadWriteLock.readLock().unlock();
+            bucket.lock.unlock();
         }
     }
 
     public void shutdown() {
-        reentrantReadWriteLock.writeLock().lock();
-        try {
-            if (!shutdown) {
-                shutdown = true;
-                scheduler.shutdown();
-            }
-        } finally {
-            reentrantReadWriteLock.writeLock().unlock();
+        if (shutdown.compareAndSet(false, true)) {
+            scheduler.shutdown();
         }
+
         boolean interrupted = false;
 
         while (!scheduler.isTerminated()) {
@@ -139,23 +127,24 @@ public class TokenBucket {
     }
 
     private void cleanup(long expirationTime, TimeUnit timeUnit) {
-        reentrantReadWriteLock.writeLock().lock();
-        try {
-            if (shutdown) {
-                return;
-            }
-
-            long now = clock.nanoTime();
-            long expirationNanos = timeUnit.toNanos(expirationTime);
-
-            map.forEach((key, bucket) -> {
-                if (now - bucket.lastAccessTime >= expirationNanos) {
-                    map.remove(key, bucket);
-                }
-            });
-        } finally {
-            reentrantReadWriteLock.writeLock().unlock();
+        if (shutdown.get()) {
+            return;
         }
+
+        long now = clock.nanoTime();
+        long expirationNanos = timeUnit.toNanos(expirationTime);
+
+        map.forEach((key, bucket) -> {
+            if (bucket.lock.tryLock()) {
+                try {
+                    if (now - bucket.lastAccessTime >= expirationNanos) {
+                        map.remove(key, bucket);
+                    }
+                } finally {
+                    bucket.lock.unlock();
+                }
+            }
+        });
     }
 
     public static class Bucket {
