@@ -50,18 +50,18 @@ public class TokenBucket {
         if (shutdown.get()) {
             return false;
         }
-
-        Bucket bucket = map.compute(key, (k, b) -> {
-            if (b == null) {
-                return new Bucket(capacity, clock.nanoTime());
-            }
-
-            b.lastAccessTime = clock.nanoTime();
-            return b;
-        });
-
-        bucket.lock.lock();
+        Bucket bucket = null;
         try {
+            bucket = map.compute(key, (k, b) -> {
+                if (b == null) {
+                    b = new Bucket(capacity, clock.nanoTime());
+                }
+                b.lock.lock();
+
+                b.lastAccessTime = clock.nanoTime();
+                return b;
+            });
+
             refill(bucket);
 
             if (bucket.tokens > 0) {
@@ -70,9 +70,10 @@ public class TokenBucket {
             }
             return false;
         } finally {
-            bucket.lock.unlock();
+            if (bucket != null) {
+                bucket.lock.unlock();
+            }
         }
-
     }
 
     private void refill(Bucket bucket) {
@@ -95,42 +96,32 @@ public class TokenBucket {
         if (shutdown.get()) {
             return 0;
         }
-
-        Bucket bucket = map.computeIfPresent(key, (k, b) -> {
-            b.lastAccessTime = clock.nanoTime();
-            return b;
-        });
-
-        if (bucket == null) {
-            return capacity;
-        }
-
-        bucket.lock.lock();
+        Bucket bucket = null;
         try {
+            bucket = map.computeIfPresent(key, (k, b) -> {
+                b.lock.lock();
+                b.lastAccessTime = clock.nanoTime();
+                return b;
+            });
+
+            if (bucket == null) {
+                return capacity;
+            }
+
             refill(bucket);
             return bucket.tokens;
         } finally {
-            bucket.lock.unlock();
+            if (bucket != null) {
+                bucket.lock.unlock();
+            }
         }
     }
 
-    public void shutdown() {
+    public boolean shutdown(long timeout, TimeUnit timeUnit) throws InterruptedException {
         if (shutdown.compareAndSet(false, true)) {
             scheduler.shutdown();
         }
-
-        boolean interrupted = false;
-
-        while (!scheduler.isTerminated()) {
-            try {
-                scheduler.awaitTermination(1, TimeUnit.DAYS);
-            } catch (InterruptedException e) {
-                interrupted = true;
-            }
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
-        }
+        return scheduler.awaitTermination(timeout, timeUnit);
     }
 
     private void cleanup(long expirationTime, TimeUnit timeUnit) {
