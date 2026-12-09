@@ -4,6 +4,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -11,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -21,6 +24,7 @@ public class TokenBucketTest {
     private AtomicLong currentTime;
     private TokenBucket bucket;
     private Map<String, TokenBucket.Bucket> map;
+    private List<TokenBucket> buckets;
 
     private static final long REFILL_RATE = TimeUnit.MICROSECONDS.toNanos(500);
 
@@ -29,15 +33,30 @@ public class TokenBucketTest {
         clock = mock(Clock.class);
         currentTime = new AtomicLong(0);
         map = new ConcurrentHashMap<>();
+        buckets = new ArrayList<>();
 
         when(clock.nanoTime()).thenAnswer(_ -> currentTime.get());
     }
 
     @AfterEach
     void tearDown() {
-        if (bucket != null) {
-            bucket.shutdown();
-        }
+        buckets.forEach(TokenBucket::shutdown);
+    }
+
+    @Test
+    void shouldThrowExceptionWhenExpirationIsLessThanFullRefillTime() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new TokenBucket(
+                        10,
+                        TimeUnit.SECONDS.toNanos(2),
+                        clock,
+                        map,
+                        1,
+                        TimeUnit.SECONDS,
+                        19,
+                        TimeUnit.SECONDS
+                )
+        );
     }
 
     @Test
@@ -107,10 +126,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateOneTokenPerMicrosecond() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MICROSECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                31, TimeUnit.SECONDS,
+                101, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-1", 100_000);
@@ -122,10 +142,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateTenTokensInTenMicroseconds() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MICROSECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                32, TimeUnit.SECONDS,
+                102, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-2", 100_000);
@@ -137,10 +158,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateOneThousandTokensInOneMillisecond() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MICROSECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                33, TimeUnit.SECONDS,
+                103, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-3", 100_000);
@@ -152,10 +174,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateTenThousandTokensInTenMilliseconds() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MICROSECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                34, TimeUnit.SECONDS,
+                104, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-4", 100_000);
@@ -167,10 +190,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateFiveTokensInOneMillisecond() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MICROSECONDS.toNanos(200),
-                clock, new ConcurrentHashMap<>()
+                35, TimeUnit.SECONDS,
+                105, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-5", 100_000);
@@ -182,10 +206,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateFiftyTokensInTenMilliseconds() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MICROSECONDS.toNanos(200),
-                clock, new ConcurrentHashMap<>()
+                36, TimeUnit.SECONDS,
+                106, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-6", 100_000);
@@ -197,10 +222,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateFourTokensInOneSecond() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(250),
-                clock, new ConcurrentHashMap<>()
+                37, TimeUnit.SECONDS,
+                107, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-7", 100_000);
@@ -212,10 +238,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateTwentyTokensInFiveSeconds() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(250),
-                clock, new ConcurrentHashMap<>()
+                38, TimeUnit.SECONDS,
+                108, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-8", 100_000);
@@ -227,10 +254,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateFortyTokensInTenSeconds() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(250),
-                clock, new ConcurrentHashMap<>()
+                39, TimeUnit.SECONDS,
+                109, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-9", 100_000);
@@ -242,10 +270,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateTwoHundredFortyTokensInOneMinute() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(250),
-                clock, new ConcurrentHashMap<>()
+                40, TimeUnit.SECONDS,
+                110, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-10", 100_000);
@@ -257,10 +286,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateOneThousandTwoHundredTokensInFiveMinutes() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(250),
-                clock, new ConcurrentHashMap<>()
+                41, TimeUnit.SECONDS,
+                111, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-11", 100_000);
@@ -272,10 +302,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateFourteenThousandFourHundredTokensInOneHour() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(250),
-                clock, new ConcurrentHashMap<>()
+                42, TimeUnit.SECONDS,
+                112, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-12", 100_000);
@@ -287,10 +318,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateSeventyTwoThousandTokensInFiveHours() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(250),
-                clock, new ConcurrentHashMap<>()
+                43, TimeUnit.SECONDS,
+                113, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-13", 100_000);
@@ -302,10 +334,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateEightTokensInOneSecond() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(125),
-                clock, new ConcurrentHashMap<>()
+                44, TimeUnit.SECONDS,
+                114, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-14", 100_000);
@@ -317,10 +350,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateEightyTokensInTenSeconds() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.MILLISECONDS.toNanos(125),
-                clock, new ConcurrentHashMap<>()
+                45, TimeUnit.SECONDS,
+                115, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-15", 100_000);
@@ -332,10 +366,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateThreeTokensInSixHours() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.HOURS.toNanos(2),
-                clock, new ConcurrentHashMap<>()
+                46, TimeUnit.SECONDS,
+                116, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-16", 100_000);
@@ -347,10 +382,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateTwelveTokensInTwentyFourHours() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100_000,
                 TimeUnit.HOURS.toNanos(2),
-                clock, new ConcurrentHashMap<>()
+                47, TimeUnit.SECONDS,
+                117, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-17", 100_000);
@@ -362,10 +398,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateOneTokenEveryTwoHours() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100,
                 TimeUnit.HOURS.toNanos(2),
-                clock, new ConcurrentHashMap<>()
+                48, TimeUnit.SECONDS,
+                118, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-18", 100);
@@ -381,10 +418,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldPreserveRemainingTimeBetweenRefills() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                49, TimeUnit.SECONDS,
+                119, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-19", 100);
@@ -400,10 +438,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldNotGenerateTokensWithoutElapsedTime() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                50, TimeUnit.SECONDS,
+                120, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-20", 10);
@@ -413,10 +452,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldNotGenerateTokenBeforeRefillInterval() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                51, TimeUnit.SECONDS,
+                121, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-21", 10);
@@ -428,10 +468,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateTokenAtExactRefillInterval() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                52, TimeUnit.SECONDS,
+                122, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-22", 10);
@@ -443,10 +484,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldGenerateMultipleTokensAfterSeveralIntervals() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 100,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                53, TimeUnit.SECONDS,
+                123, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-23", 100);
@@ -458,10 +500,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldAddNewTokensToExistingTokens() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                54, TimeUnit.SECONDS,
+                124, TimeUnit.SECONDS
         );
 
         for (int i = 0; i < 7; i++) {
@@ -475,10 +518,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldNotExceedCapacity() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                55, TimeUnit.SECONDS,
+                125, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-25", 10);
@@ -490,10 +534,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldNotGenerateExtraTokensAfterCapacityIsReached() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 5,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                56, TimeUnit.SECONDS,
+                126, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-26", 5);
@@ -509,10 +554,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldNotConsumeTokenWhenBucketIsEmpty() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 5,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                57, TimeUnit.SECONDS,
+                127, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-27", 5);
@@ -523,10 +569,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldAllowConsumptionAfterRefill() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 5,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                58, TimeUnit.SECONDS,
+                128, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-29", 5);
@@ -539,10 +586,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldNotRefillTooEarlyAfterPartialRefill() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                59, TimeUnit.SECONDS,
+                129, TimeUnit.MILLISECONDS
         );
 
         exhaustBucket(bucket, "user-30", 10);
@@ -562,10 +610,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldPreserveTimeAfterRepeatedGetAvailableTokensCalls() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                60, TimeUnit.SECONDS,
+                130, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-31", 10);
@@ -583,10 +632,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldAccumulateTimeAcrossMultipleSmallIntervals() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                61, TimeUnit.SECONDS,
+                131, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-32", 10);
@@ -603,10 +653,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldWorkWithCapacityOne() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 1,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                62, TimeUnit.SECONDS,
+                132, TimeUnit.MILLISECONDS
         );
 
         assertTrue(bucket.tryConsume("user-34"));
@@ -620,10 +671,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldConsumeAllTokensGeneratedAfterSeveralIntervals() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                63, TimeUnit.SECONDS,
+                133, TimeUnit.SECONDS
         );
 
         exhaustBucket(bucket, "user-35", 10);
@@ -639,10 +691,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldPreserveRemainingTimeWhenConsumingTokens() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 10,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                64, TimeUnit.SECONDS,
+                134, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-36", 9);
@@ -659,10 +712,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldMaintainSeparateBucketsForDifferentKeys() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 5,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                65, TimeUnit.SECONDS,
+                135, TimeUnit.MILLISECONDS
         );
 
         assertTrue(bucket.tryConsume("user-1"));
@@ -676,10 +730,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldUseSameBucketForRepeatedKey() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 5,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                66, TimeUnit.SECONDS,
+                136, TimeUnit.SECONDS
         );
 
         assertTrue(bucket.tryConsume("user-1"));
@@ -694,10 +749,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldRefillOnlyBucketForRequestedKey() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 5,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                67, TimeUnit.SECONDS,
+                137, TimeUnit.MICROSECONDS
         );
 
         exhaustBucket(bucket, "user-1", 5);
@@ -713,10 +769,11 @@ public class TokenBucketTest {
 
     @Test
     void shouldAllowDifferentKeysToBeConsumedIndependently() {
-        TokenBucket bucket = new TokenBucket(
+        TokenBucket bucket = createBucket(
                 1,
                 TimeUnit.SECONDS.toNanos(1),
-                clock, new ConcurrentHashMap<>()
+                68, TimeUnit.SECONDS,
+                138, TimeUnit.MILLISECONDS
         );
 
         assertTrue(bucket.tryConsume("user-1"));
@@ -737,12 +794,41 @@ public class TokenBucketTest {
     }
 
     private TokenBucket createBucket() {
-        return new TokenBucket(
+        return createBucket(
                 100_000,
                 REFILL_RATE,
-                clock,
-                map
+                45, TimeUnit.SECONDS,
+                30, TimeUnit.SECONDS
         );
+    }
+
+    private TokenBucket createBucket(long capacity,
+                                     long refillRate,
+                                     long cleanupInterval,
+                                     TimeUnit cleanupIntervalUnit,
+                                     long bucketExpirationTime,
+                                     TimeUnit bucketExpirationTimeUnit) {
+
+        long minExpirationNanos = Math.multiplyExact(capacity, refillRate);
+        long expirationNanos = bucketExpirationTimeUnit.toNanos(bucketExpirationTime);
+
+        if (expirationNanos < minExpirationNanos) {
+            expirationNanos = minExpirationNanos;
+        }
+
+        TokenBucket created = new TokenBucket(
+                capacity,
+                refillRate,
+                clock,
+                map,
+                cleanupInterval,
+                cleanupIntervalUnit,
+                expirationNanos,
+                TimeUnit.NANOSECONDS
+        );
+
+        buckets.add(created);
+        return created;
     }
 
     private void verifyShutdown(String key) {
