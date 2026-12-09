@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -40,6 +41,22 @@ public class TokenBucketTest {
     @AfterEach
     void tearDown() {
         buckets.forEach(TokenBucket::shutdown);
+    }
+
+    @Test
+    void shouldThrowExceptionWhenExpirationIsLessThanFullRefillTime() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new TokenBucket(
+                        10,
+                        TimeUnit.SECONDS.toNanos(2),
+                        clock,
+                        map,
+                        1,
+                        TimeUnit.SECONDS,
+                        19,
+                        TimeUnit.SECONDS
+                )
+        );
     }
 
     @Test
@@ -791,6 +808,14 @@ public class TokenBucketTest {
                                      TimeUnit cleanupIntervalUnit,
                                      long bucketExpirationTime,
                                      TimeUnit bucketExpirationTimeUnit) {
+
+        long minExpirationNanos = Math.multiplyExact(capacity, refillRate);
+        long expirationNanos = bucketExpirationTimeUnit.toNanos(bucketExpirationTime);
+
+        if (expirationNanos < minExpirationNanos) {
+            expirationNanos = minExpirationNanos;
+        }
+
         TokenBucket created = new TokenBucket(
                 capacity,
                 refillRate,
@@ -798,9 +823,10 @@ public class TokenBucketTest {
                 map,
                 cleanupInterval,
                 cleanupIntervalUnit,
-                bucketExpirationTime,
-                bucketExpirationTimeUnit
+                expirationNanos,
+                TimeUnit.NANOSECONDS
         );
+
         buckets.add(created);
         return created;
     }

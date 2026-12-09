@@ -31,6 +31,13 @@ public class TokenBucket {
         this.refillRate = refillRate;
         this.map = map;
 
+        long expirationNanos = bucketExpirationTimeUnit.toNanos(bucketExpirationTime);
+        long minExpirationNanos = Math.multiplyExact(capacity, refillRate);
+
+        if (expirationNanos < minExpirationNanos) {
+            throw new IllegalArgumentException("Expiration time cannot be less than full refill time: " + minExpirationNanos + " nanoseconds");
+        }
+
         scheduler.scheduleWithFixedDelay(
                 () -> cleanup(bucketExpirationTime, bucketExpirationTimeUnit),
                 cleanupInterval,
