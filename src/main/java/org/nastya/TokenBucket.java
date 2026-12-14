@@ -5,14 +5,13 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public class TokenBucket {
-    private final BlockingQueue<Boolean> tokens;
+    private final BlockingQueue<Object> tokens;
 
     private final ScheduledExecutorService producer = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
 
-    private final AtomicBoolean shutdown = new AtomicBoolean(false);
+    private volatile boolean shutdown;
 
     public TokenBucket(long capacity, long refillRate, TimeUnit timeUnit) {
         if (capacity <= 0 || capacity > Integer.MAX_VALUE || refillRate <= 0) {
@@ -20,7 +19,7 @@ public class TokenBucket {
         }
         this.tokens = new ArrayBlockingQueue<>((int) capacity);
         for (int i = 0; i < capacity; i++) {
-            tokens.add(Boolean.TRUE);
+            tokens.add(new Object());
         }
 
         producer.scheduleAtFixedRate(
@@ -32,17 +31,31 @@ public class TokenBucket {
     }
 
     private void produce() {
-        if (shutdown.get()) {
-            return;
-        }
-        tokens.offer(true);
+        tokens.offer(new Object());
     }
 
     public boolean tryConsume() {
-        if (shutdown.get()) {
+        if (shutdown) {
             return false;
         }
         return tokens.poll() != null;
+    }
+
+    public boolean tryConsume(long timeout, TimeUnit timeUnit) throws InterruptedException {
+        if (shutdown) {
+            return false;
+        }
+        return tokens.poll(timeout, timeUnit) != null;
+    }
+
+    public void consume() throws InterruptedException {
+        while (!shutdown){
+            Object poll = tokens.poll(100, TimeUnit.MILLISECONDS);
+
+            if (poll != null){
+                return;
+            }
+        }
     }
 
     public long getAvailableTokens() {
@@ -50,8 +63,11 @@ public class TokenBucket {
     }
 
     public boolean shutdown(long timeout, TimeUnit timeUnit) throws InterruptedException {
-        if (shutdown.compareAndSet(false, true)) {
-            producer.shutdown();
+        synchronized (this){
+            if (!shutdown){
+                shutdown = true;
+                producer.shutdown();
+            }
         }
         return producer.awaitTermination(timeout, timeUnit);
     }
