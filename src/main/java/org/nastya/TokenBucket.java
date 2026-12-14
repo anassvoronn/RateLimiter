@@ -1,79 +1,74 @@
 package org.nastya;
 
-import java.util.Map;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class TokenBucket {
+    private final BlockingQueue<Object> tokens;
 
-    private final Clock clock;
-    private final long capacity;
-    private final long refillRate;
+    private final ScheduledExecutorService producer = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
 
-    private final Map<String, Bucket> map;
+    private volatile boolean shutdown;
 
-    public TokenBucket(long capacity, long refillRate, Clock clock, Map<String, Bucket> map) {
-        this.clock = clock;
-        this.capacity = capacity;
-        this.refillRate = refillRate;
-        this.map = map;
+    public TokenBucket(long capacity, long refillRate, TimeUnit timeUnit) {
+        if (capacity <= 0 || capacity > Integer.MAX_VALUE || refillRate <= 0) {
+            throw new IllegalArgumentException();
+        }
+        this.tokens = new ArrayBlockingQueue<>((int) capacity);
+        for (int i = 0; i < capacity; i++) {
+            tokens.add(new Object());
+        }
+
+        producer.scheduleAtFixedRate(
+                this::produce,
+                refillRate,
+                refillRate,
+                timeUnit
+        );
     }
 
-    public boolean tryConsume(String key) {
-        Bucket bucket = map.computeIfAbsent(key, _ -> new Bucket(capacity, clock.nanoTime()));
-        bucket.lock.lock();
-        try {
-            refill(bucket);
-            if (bucket.tokens > 0) {
-                bucket.tokens--;
-                return true;
-            }
+    private void produce() {
+        tokens.offer(new Object());
+    }
+
+    public boolean tryConsume() {
+        if (shutdown) {
             return false;
-        } finally {
-            bucket.lock.unlock();
         }
+        return tokens.poll() != null;
     }
 
-    private void refill(Bucket bucket) {
-        long now = clock.nanoTime();
+    public boolean tryConsume(long timeout, TimeUnit timeUnit) throws InterruptedException {
+        if (shutdown) {
+            return false;
+        }
+        return tokens.poll(timeout, timeUnit) != null;
+    }
 
-        long elapsedTime = now - bucket.refillTime;
-        long newTokens = elapsedTime / refillRate;
+    public void consume() throws InterruptedException {
+        while (!shutdown){
+            Object poll = tokens.poll(100, TimeUnit.MILLISECONDS);
 
-        if (newTokens > 0) {
-            if (bucket.tokens + newTokens >= capacity) {
-                bucket.tokens = capacity;
-            } else {
-                bucket.tokens += newTokens;
+            if (poll != null){
+                return;
             }
-            bucket.refillTime += newTokens * refillRate;
         }
     }
 
-    public long getAvailableTokens(String key) {
-        Bucket bucket = map.get(key);
-
-        if (bucket == null) {
-            return capacity;
-        }
-
-        bucket.lock.lock();
-        try {
-            refill(bucket);
-            return bucket.tokens;
-        } finally {
-            bucket.lock.unlock();
-        }
+    public long getAvailableTokens() {
+        return tokens.size();
     }
 
-    private static class Bucket {
-        private long tokens;
-        private long refillTime;
-
-        private final ReentrantLock lock = new ReentrantLock();
-
-        private Bucket(long capacity, long refillTime) {
-            this.tokens = capacity;
-            this.refillTime = refillTime;
+    public boolean shutdown(long timeout, TimeUnit timeUnit) throws InterruptedException {
+        synchronized (this){
+            if (!shutdown){
+                shutdown = true;
+                producer.shutdown();
+            }
         }
+        return producer.awaitTermination(timeout, timeUnit);
     }
 }
